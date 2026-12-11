@@ -1,3 +1,3 @@
 model,validation_mae_percentage_points,test_mae_percentage_points,selected_model
 Baseline,0.6858910162170396,0.7037668890823969,Baseline
-Global CatBoost,0.6858794743705243,0.7036400611287131,Baseline
+Global CatBoost,0.6858568674130536,0.7039670918105139,Baseline

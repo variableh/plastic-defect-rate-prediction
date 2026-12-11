@@ -1,189 +1,100 @@
-# گزارش جامع روند توسعه پروژه
-## پیش‌بینی نرخ قطعات مردود در خط تولید پلاستیک
+# Technical Report: Plastic Defect Rate Prediction
 
-**نوع پروژه:** تحلیل داده و مدل‌سازی پیش‌بینانه (Predictive Modeling)  
-**دادهٔ ورودی:** `modelo.xlsx`  
-**مخزن کد:** https://github.com/variableh/plastic-defect-rate-prediction
+## Executive summary
 
----
+This project estimates the rejection rate for a production order. The final controlled comparison uses a chronological Train/Validation/Test split and a fixed set of ten inputs. A `DummyRegressor(strategy="mean")` is selected because the global CatBoost model did not beat it by the pre-defined practical threshold of 0.01 percentage points on Validation. The selected baseline predicts approximately 5.2128% for every order; it does not distinguish individual order risk.
 
-## انطباق با خواسته‌های کارفرما
+The documented reference MAEs are 0.685891 pp (Baseline) and 0.685879 pp (CatBoost) on Validation, and 0.703767 pp and 0.703640 pp, respectively, on Test. The pipeline recalculates these values rather than using them as constants.
 
-| خواستهٔ کارفرما | محل پوشش در پروژه و گزارش |
+## Data and cleaning
+
+The source is `data/raw/modelo.xlsx`, sheet `nicky`. It contains 6,357 rows and 33 columns in the reviewed workbook. Spanish source columns are mapped to readable internal names. The original workbook is not modified. The source row index is kept for joining exported test records back to the workbook.
+
+Dates and numerical model fields are parsed explicitly. Rows are excluded when their date is invalid, any model input is missing, production quantity is missing or not positive, rejected quantity is missing or negative, or rejected quantity exceeds total production. Full-record duplicates are counted for review but are not automatically discarded. These choices preserve the existing notebook's cleaning behavior.
+
+The target is calculated as:
+
+```text
+rejection_rate = (Producto_rechazados / Produccion_total) * 100
+```
+
+The value and MAE are in percentage points. The source's `%Defectuosos` is treated as outcome-derived and is not used as a feature.
+
+## Inputs and leakage review
+
+| Type | Features |
 |---|---|
-| پاک‌سازی و بررسی داده‌ها | بررسی ساختار، مقادیر خالی، رکوردهای تکراری، نوع ستون‌ها و توزیع نرخ مردودی در نوت‌بوک |
-| جلوگیری از استفاده از اطلاعات پس از تولید | تعریف Target جداگانه و حذف تعداد مردودی، کل تولید و متغیرهای مشتق‌شده از نتیجه از ورودی مدل |
-| استفاده از اطلاعات قابل دسترس پیش از کنترل کیفیت | تعریف مجموعهٔ ویژگی‌ها و ثبت محدودیت تأییدنشده بودن زمان ثبت هفت پارامتر فرایندی |
-| تقسیم زمانی Train / Validation / Test | مرتب‌سازی بر اساس تاریخ و حفظ سفارش‌های هر روز در یک بخش |
-| مقایسهٔ مدل پایه با CatBoost | مقایسهٔ Mean Baseline و Global CatBoost با MAE |
-| گزارش MAE روی آزمون بر حسب واحد درصد | MAE نهایی آزمون Baseline برابر ۰٫۷۰۳۸ واحد درصد و CatBoost برابر ۰٫۷۰۳۶ واحد درصد |
-| بررسی چند سفارش با خطای بالا و توضیح ضعف مدل | تحلیل سفارش‌های دارای بیشترین خطا و توضیح محدودیت پیش‌بینی ثابت Baseline |
-| تحویل کد و راهنمای اجرا | `notebook.ipynb` و `README.md` |
-| تحویل پیش‌بینی سفارش‌های آزمون | `outputs/test_predictions.csv` |
-| گزارش ستون‌ها، تقسیم داده، مقایسه و تحلیل خطا | همین گزارش و جدول‌های بخش‌های مربوطه |
+| Numerical | `injection_pressure_bar`, `holding_pressure_bar`, `melt_temperature`, `mold_temperature_celsius`, `injection_speed_mm_s`, `blowing_pressure_psi`, `blowing_air_flow_l_min` |
+| Categorical | `machine`, `shift`, `product_name` |
 
-## ۱. شروع پروژه؛ مسئله دقیقاً چه بود؟
+The model input is an explicit allowlist. Rejected count, production count, rejection rate, defective percentage, and other non-allowlisted columns cannot enter the feature frame. This prevents direct target leakage.
 
-پروژه با یک مسئلهٔ صنعتی نسبتاً روشن شروع شد: آیا می‌توان با استفاده از اطلاعات هر سفارش تولید، پیش از مشخص شدن نتیجهٔ کنترل کیفیت، درصد قطعات مردود آن سفارش را تخمین زد؟
+**Unverified assumption:** the workbook does not establish when the seven process parameters are recorded. Their availability before quality control must be confirmed with the production data owner. No claim is made that they are guaranteed to be available at the intended prediction point.
 
-داده‌ها در فایل `modelo.xlsx` قرار داشتند و هر ردیف نمایندهٔ یک سفارش تولید بود. در هر سفارش، اطلاعاتی مانند دستگاه، شیفت، محصول و برخی پارامترهای فرایند ثبت شده بود. در کنار این اطلاعات، تعداد کل تولید و تعداد قطعات مردود نیز وجود داشت؛ اما این دو متغیر فقط برای محاسبهٔ پاسخ واقعی مسئله به کار می‌رفتند، نه برای پیش‌بینی آن.
+## Temporal evaluation
 
-بنابراین از همان ابتدا باید میان دو دسته اطلاعات تفاوت می‌گذاشتیم:
+Records are sorted chronologically, with original row position providing a stable order for records on the same date. Dates are assigned as whole groups using the existing cumulative row-share rule (68% Train, next 16% Validation, remaining Test). The split is checked for date overlap and chronological ordering. No random split is used.
 
-- اطلاعاتی که هنگام تصمیم‌گیری و پیش از مشاهدهٔ نتیجه در دسترس‌اند و می‌توانند ورودی مدل باشند؛
-- اطلاعاتی که پس از تولید یا کنترل کیفیت مشخص می‌شوند و فقط برای ساختن هدف و سنجش عملکرد مدل کاربرد دارند.
+| Set | Orders | Date range | Role |
+|---|---:|---|---|
+| Train | 4,300 | 2023-06-13 to 2023-10-29 | Fit candidate models |
+| Validation | 1,001 | 2023-10-30 to 2023-11-26 | CatBoost early stopping and model selection |
+| Test | 1,056 | 2023-11-27 to 2023-12-30 | Final holdout evaluation |
 
-هدف پروژه پیش‌بینی یک برچسب سادهٔ «مردود/قبول» نبود؛ می‌خواستیم نرخ مردودی هر سفارش را به شکل یک مقدار عددی و پیوسته تخمین بزنیم. در نتیجه مسئله در دستهٔ **رگرسیون (Regression)** قرار گرفت.
+Test is not used for feature selection, tuning, or selection. Both final refitted models are evaluated on Test to provide a transparent comparison, without changing the validation-based choice.
 
-## ۲. شناخت داده‌ها و ساخت متغیر هدف
+## Modeling and selection
 
-اولین مرحله، شناخت ساختار فایل و بررسی ستون‌ها بود. داده‌ها از نظر نوع متغیرها، مقادیر خالی، رکوردهای تکراری، بازهٔ مقادیر عددی و توزیع نرخ مردودی بررسی شدند. همچنین لازم بود مشخص شود هر ردیف دقیقاً چه چیزی را نمایش می‌دهد و ستون‌ها از نظر مفهومی به چه بخشی از فرایند تولید مربوط‌اند.
+The baseline is `DummyRegressor(strategy="mean")`. CatBoost is one global regressor using native categorical handling, MAE loss, 1,500 maximum iterations, learning rate 0.05, depth 6, random seed 42, and Validation early stopping with patience 100. The best Validation iteration is used when refitting CatBoost on Train + Validation. The baseline is also refit on Train + Validation.
 
-متغیر هدف با استفاده از تعداد قطعات مردود و تعداد کل تولید محاسبه شد:
-
-`rejection_rate = Producto_rechazados / Produccion_total × 100`
-
-این متغیر نشان می‌دهد چه درصدی از قطعات تولیدشده در یک سفارش مردود شده‌اند. واحد ارزیابی مدل نیز **واحد درصد (Percentage Point)** در نظر گرفته شد. برای مثال، اختلاف بین نرخ واقعی ۵٪ و نرخ پیش‌بینی‌شدهٔ ۶٪ برابر یک واحد درصد است.
-
-در این مرحله یک اصل مهم در طراحی مدل مشخص شد: ستون‌های `Producto_rechazados` و `Produccion_total` و هر ستون دیگری که مستقیماً از نتیجهٔ تولید یا کنترل کیفیت به دست آمده باشد، نباید وارد ویژگی‌های مدل شود. اگر مدل این اطلاعات را هنگام آموزش ببیند، به جای یادگیری رابطهٔ پارامترهای فرایند با کیفیت محصول، بخشی از پاسخ را از قبل دریافت می‌کند. چنین وضعیتی **نشت اطلاعات (Data Leakage)** است و باعث می‌شود معیارهای ارزیابی ظاهراً خوب باشند، اما در کاربرد واقعی قابل اتکا نباشند.
-
-## ۳. ساخت خط مبنا؛ قبل از مدل پیچیده باید معیار مقایسه داشته باشیم
-
-پس از آماده‌سازی اولیهٔ هدف، لازم بود یک معیار ساده داشته باشیم تا مشخص شود مدل‌های پیچیده‌تر واقعاً چه ارزشی اضافه می‌کنند. برای همین از یک **Baseline** استفاده شد.
-
-در آزمایش‌های اولیه، عملکرد یک پیش‌بینی ساده با مدل‌های یادگیری ماشین مقایسه شد. در نسخهٔ نهایی، Baseline از نوع `DummyRegressor(strategy="mean")` است؛ یعنی میانگین نرخ مردودی در داده‌های آموزش را محاسبه می‌کند و برای تمام سفارش‌های بعدی همان مقدار را پیش‌بینی می‌کند.
-
-این مدل قرار نیست روابط پیچیدهٔ تولید را یاد بگیرد. ارزش آن در این است که یک حداقلِ قابل مقایسه ایجاد می‌کند: اگر CatBoost یا هر الگوریتم دیگری نتواند با اختلافی معنادار از این پیش‌بینی ساده بهتر عمل کند، پیچیدگی بیشتر الزاماً توجیه ندارد.
-
-## ۴. نخستین مسیر مدل‌سازی؛ CatBoost برای Injection و Blow به‌صورت جداگانه
-
-در مراحل ابتدایی مدل‌سازی، به این نکته توجه شد که همهٔ سفارش‌ها الزاماً از یک نوع فرایند تولید عبور نمی‌کنند. در داده‌ها دو گروه اصلی Injection و Blow وجود داشتند. این دو فرایند از نظر ماهیت عملیاتی و پارامترهای مؤثر یکسان نیستند؛ بنابراین این فرض مطرح شد که یک مدل واحد شاید نتواند تفاوت رفتار این دو گروه را به‌خوبی یاد بگیرد.
-
-بر اساس همین فرض، به‌جای آموزش یک مدل مشترک، داده‌ها بر اساس نوع فرایند تفکیک شدند و برای هر گروه یک مدل CatBoost مستقل در نظر گرفته شد:
-
-- مدل CatBoost مخصوص سفارش‌های Injection؛
-- مدل CatBoost مخصوص سفارش‌های Blow.
-
-منطق این رویکرد آن بود که هر مدل روی سفارش‌هایی آموزش ببیند که از نظر نوع فرایند به یکدیگر نزدیک‌ترند. به این ترتیب، مدل Injection می‌توانست روابط مربوط به پارامترهای تزریق را یاد بگیرد و مدل Blow روی شرایط و پارامترهای مرتبط با فرایند دمشی متمرکز شود.
-
-در آن مرحله، نتایج اولیه امیدوارکننده به نظر می‌رسیدند. در یکی از ارزیابی‌های قبلی، MAE اعتبارسنجی مدل‌های تفکیک‌شده حدود **۰٫۵۷۹۸ واحد درصد** گزارش شده بود. در آزمون همان نسخه نیز MAE کلی حدود **۰٫۶۱۶۴ واحد درصد** به دست آمد؛ با تفکیک نتایج، خطای Injection حدود **۰٫۷۱۸۳** و خطای Blow حدود **۰٫۳۳۶۱ واحد درصد** بود. در همان مقطع، این نتیجه در مقایسه با Baseline آزمونِ آن نسخه که حدود **۰٫۷۰۶۳ واحد درصد** بود، بهبود قابل توجهی نشان می‌داد.
-
-اما این اعداد مربوط به یک مرحلهٔ قبلی از آزمایش‌ها هستند و نباید با نتیجهٔ نهایی پروژه یکی گرفته شوند. در ادامه مشخص شد که صرفاً بهتر بودن یک عدد MAE کافی نیست؛ باید مطمئن شویم ویژگی‌های استفاده‌شده واقعاً در زمان پیش‌بینی در دسترس بوده‌اند، تقسیم داده‌ها با منطق زمانی درست انجام شده و مقایسهٔ مدل‌ها تحت شرایط یکسان صورت گرفته است.
-
-## ۵. بازبینی انتقادی ویژگی‌ها؛ مسئلهٔ نشت اطلاعات و زمان دسترسی
-
-با جلو رفتن پروژه، تمرکز از صرفاً بهتر کردن MAE به بررسی اعتبار روش‌شناسی مدل منتقل شد. پرسش مهم این بود: «آیا تمام ستون‌هایی که مدل از آن‌ها استفاده می‌کند، در همان لحظه‌ای که قرار است پیش‌بینی انجام شود واقعاً در دسترس هستند؟»
-
-این پرسش به‌خصوص برای پارامترهای فرایندی اهمیت داشت. ممکن است یک ستون از نظر نام و مفهوم، پارامتر دستگاه باشد؛ اما اگر مقدار آن پس از انجام مرحله‌ای از تولید یا پس از ثبت نتیجهٔ کنترل کیفیت اندازه‌گیری شده باشد، استفاده از آن برای پیش‌بینی زودهنگام مجاز نیست. در این حالت، حتی اگر ستون مستقیماً نرخ مردودی را در خود نداشته باشد، زمان ثبت آن می‌تواند باعث نشت اطلاعات شود.
-
-در نسخه‌های قبلی، مجموعه‌ای گسترده‌تر از ویژگی‌ها بررسی شده بود. برخی از آن‌ها، از جمله `pp_consumption_kg` و وزن، از نظر ارتباط با هدف یا زمان ثبت نیاز به بررسی بیشتری داشتند. آزمایش‌های حذف ویژگی نشان دادند که با کنار گذاشتن بعضی از این متغیرها، عملکرد مدل به محدودهٔ Baseline نزدیک می‌شود. این موضوع یک هشدار مهم بود: بخشی از بهبود ظاهری نسخه‌های اولیه ممکن بود به ویژگی‌هایی وابسته باشد که استفاده از آن‌ها در سناریوی واقعی پیش‌بینی هنوز توجیه نشده است.
-
-در نتیجه تصمیم گرفته شد به‌جای حفظ هر ویژگی‌ای که به‌صورت عددی عملکرد را بهتر می‌کند، مجموعهٔ ورودی‌ها محدودتر و قابل دفاع‌تر شود. این بازبینی همچنین باعث شد نتایج نسخه‌های مختلف با احتیاط تفسیر شوند و اعداد آزمایش‌های اولیه به‌عنوان نتیجهٔ قطعی معرفی نشوند.
-
-**محدودیت حل‌نشده:** زمان دقیق در دسترس قرار گرفتن هفت پارامتر فرایندی نهایی از روی فایل داده به‌تنهایی قابل اثبات نبود. بنابراین برای استفادهٔ عملی در نقطه‌ای پیش از کنترل کیفیت، باید با مسئول یا سامانهٔ ثبت تولید تأیید شود که این مقادیر در چه مرحله‌ای ثبت می‌شوند. تا پیش از این تأیید، نمی‌توان ادعا کرد تمام ورودی‌ها قطعاً در زمان پیش‌بینی زودهنگام در دسترس‌اند.
-
-## ۶. تثبیت مجموعهٔ ویژگی‌ها و تعریف آزمایش نهایی
-
-پس از بازبینی، برای مقایسهٔ نهایی دو مدل، یک مجموعهٔ ثابت شامل ۱۰ ویژگی انتخاب شد تا هر دو روش دقیقاً با ورودی‌های یکسان ارزیابی شوند.
-
-**ویژگی‌های عددی فرایند:**
-
-- `injection_pressure_bar`
-- `holding_pressure_bar`
-- `melt_temperature`
-- `mold_temperature_celsius`
-- `injection_speed_mm_s`
-- `blowing_pressure_psi`
-- `blowing_air_flow_l_min`
-
-**ویژگی‌های دسته‌ای:**
-
-- `machine`
-- `shift`
-- `product_name`
-
-در مقابل، تعداد قطعات مردود، تعداد کل تولید، نرخ مردودی و سایر متغیرهایی که از نتیجهٔ سفارش به دست می‌آیند، فقط برای محاسبهٔ هدف یا ارزیابی نگه داشته شدند و ورودی مدل نبودند.
-
-استفاده از یک مجموعهٔ ویژگی یکسان اهمیت زیادی داشت؛ زیرا اگر Baseline و CatBoost با ورودی‌های متفاوت ارزیابی شوند، نمی‌توان اختلاف عملکرد را صرفاً به نوع الگوریتم نسبت داد.
-
-## ۷. تقسیم زمانی داده‌ها؛ شبیه‌سازی شرایط واقعی‌تر
-
-از آنجا که هدف، پیش‌بینی سفارش‌های آینده است، تقسیم تصادفی داده‌ها انتخاب مناسبی نبود. در تقسیم تصادفی ممکن است سفارش‌های قدیمی و جدید به شکل نامنظم بین آموزش و آزمون پخش شوند و مدل در زمان ارزیابی به الگوهایی دسترسی داشته باشد که در سناریوی واقعی آینده هنوز رخ نداده‌اند.
-
-به همین دلیل داده‌ها بر اساس تاریخ مرتب شدند و تقسیم به شکل زمانی انجام شد: سفارش‌های قدیمی‌تر برای آموزش، بازهٔ بعدی برای اعتبارسنجی و جدیدترین سفارش‌ها برای آزمون کنار گذاشته شدند. همچنین سفارش‌های متعلق به یک روز در بخش‌های مختلف پخش نشدند.
-
-| بخش | تعداد سفارش | سهم تقریبی | بازهٔ زمانی |
-|---|---:|---:|---|
-| آموزش (Train) | ۴٬۳۰۰ | ۶۷٫۶٪ | 2023-06-13 تا 2023-10-29 |
-| اعتبارسنجی (Validation) | ۱٬۰۰۱ | ۱۵٫۷٪ | 2023-10-30 تا 2023-11-26 |
-| آزمون (Test) | ۱٬۰۵۶ | ۱۶٫۶٪ | 2023-11-27 تا 2023-12-30 |
-
-در این ساختار، Validation برای تنظیم و انتخاب مدل استفاده شد و Test تا پایان فرایند انتخاب کنار گذاشته شد. این جداسازی کمک می‌کند ارزیابی نهایی کمتر دچار خوش‌بینی ناشی از تنظیم مکرر مدل روی دادهٔ آزمون شود.
-
-## ۸. مقایسهٔ نهایی؛ آیا CatBoost واقعاً بهتر بود؟
-
-پس از تثبیت ویژگی‌ها و تقسیم زمانی، دو روش تحت شرایط یکسان مقایسه شدند:
-
-1. **Mean Baseline:** پیش‌بینی میانگین نرخ مردودی داده‌های Train برای هر سفارش؛
-2. **Global CatBoost:** یک مدل CatBoost مشترک برای سفارش‌ها و دستگاه‌های مختلف، با استفاده از همان ۱۰ ویژگی.
-
-در نسخهٔ نهایی، CatBoost با تنظیمات مشخص و سازوکار Early Stopping آموزش داده شد. معیار انتخاب، MAE روی Validation بود. همچنین پیش از مقایسه یک آستانهٔ حداقل بهبود عملی برابر **۰٫۰۱ واحد درصد** در نظر گرفته شد تا اختلاف‌های بسیار کوچک صرفاً به‌عنوان برتری واقعی تلقی نشوند.
-
-نتایج نهایی:
-
-| مدل | MAE اعتبارسنجی | MAE آزمون |
+| Model | Validation MAE (pp) | Test MAE (pp) |
 |---|---:|---:|
-| Mean Baseline | ۰٫۶۸۵۸۹۱ | ۰٫۷۰۳۷۶۷ |
-| Global CatBoost | ۰٫۶۸۵۸۷۹ | ۰٫۷۰۳۶۴۰ |
+| Mean Baseline (latest run) | 0.685891 | 0.703767 |
+| Global CatBoost (latest run) | 0.685857 | 0.703967 |
 
-CatBoost روی Validation فقط حدود **۰٫۰۰۰۰۱۲ واحد درصد** بهتر از Baseline بود؛ این اختلاف بسیار کمتر از آستانهٔ عملی ۰٫۰۱ واحد درصد است. روی Test نیز اختلاف دو مدل حدود **۰٫۰۰۰۱۲۷ واحد درصد** بود که از نظر عملی ناچیز است.
+The earlier documented reference values were 0.685879 pp / 0.703640 pp for CatBoost. The latest run gives 0.685857 pp / 0.703967 pp; the baseline metrics reproduce to the documented precision. CatBoost improves Validation by about 0.000034 pp in the latest run, still below the predeclared 0.01 pp threshold. The Mean Baseline is therefore selected for simplicity. Its refitted constant prediction is approximately 5.2128%. This result indicates that the experiment did not demonstrate useful order-level separation; it does not prove CatBoost is universally ineffective.
 
-نکتهٔ قابل توجه این بود که بهترین iteration مدل CatBoost در فرایند توقف زودهنگام برابر صفر گزارش شد؛ یعنی مدل عملاً به یک درخت محدود شد. این رفتار با نتیجهٔ کلی مقایسه هم‌راستا بود: با مجموعهٔ ویژگی و دادهٔ فعلی، مدل پیچیده‌تر نتوانست الگوی قابل استفاده‌ای فراتر از پیش‌بینی میانگین استخراج کند.
+The small CatBoost difference is documented rather than suppressed. A manual run retaining source row order reproduced the former CatBoost metrics; the shared pipeline sorts chronologically with stable original-row ordering. The precise cause of the difference has not been isolated, so no causal claim is made. The installed CatBoost version is 1.2.10. The date partitions, inputs, selection threshold, and selected baseline are unchanged, and both old and current candidate results remain below the practical selection threshold.
 
-بنابراین، مطابق قاعده‌ای که از قبل برای انتخاب تعریف شده بود، **Mean Baseline به‌عنوان مدل منتخب نهایی انتخاب شد**. دلیل انتخاب، بهتر بودن عددی آن از CatBoost نبود؛ CatBoost در اعداد خام اندکی بهتر بود. دلیل انتخاب این بود که بهبود آن از نظر اندازه ناچیز و پایین‌تر از حداقل بهبود عملی تعیین‌شده بود، در حالی که Baseline ساده‌تر، شفاف‌تر و نگهداری آن آسان‌تر است.
+## Test error analysis
 
-این تصمیم به معنی آن نیست که CatBoost به‌طور کلی برای مسئلهٔ کیفیت تولید مناسب نیست. نتیجه فقط می‌گوید در آزمایش نهایی حاضر، با ویژگی‌های فعلی و پروتکل ارزیابی فعلی، مزیت معناداری برای استفاده از CatBoost مشاهده نشد.
+Reference analysis for the selected baseline:
 
-## ۹. تحلیل خطا؛ Baseline کجا اشتباه می‌کند؟
-
-مدل منتخب یک محدودیت ذاتی دارد: چون همیشه یک عدد ثابت پیش‌بینی می‌کند، نمی‌تواند بین سفارش‌های کم‌ریسک و پرریسک تمایز بگذارد. مقدار پیش‌بینی‌شده برای تمام سفارش‌های آزمون برابر **۵٫۲۱۲۸٪** است؛ یعنی میانگین نرخ مردودی در داده‌های آموزش.
-
-عملکرد آن روی ۱٬۰۵۶ سفارش آزمون به شکل زیر بود:
-
-| شاخص | مقدار |
+| Statistic | Absolute error (pp) |
 |---|---:|
-| MAE | ۰٫۷۰۳۸ واحد درصد |
-| میانهٔ خطای مطلق | ۰٫۷۱۸۴ واحد درصد |
-| صدک ۹۰ خطای مطلق | ۱٫۲۵۸۰ واحد درصد |
-| بیشترین خطای مطلق | ۱٫۳۶۶۶ واحد درصد |
-| تعداد سفارش‌های کم‌برآوردشده | ۵۷۰ |
-| تعداد سفارش‌های بیش‌برآوردشده | ۴۸۶ |
-| میانگین باقیمانده (واقعی منهای پیش‌بینی) | +۰٫۰۴۸۳ واحد درصد |
+| MAE | 0.7038 |
+| Median | 0.7184 |
+| 90th percentile | 1.2580 |
+| Maximum | 1.3666 |
 
-برای فهم بهتر خطاها، چند سفارش با بیشترین اختلاف بررسی شدند. برای نمونه، در سفارش‌های دستگاه `I-10` در تاریخ‌های 2023-12-03، 2023-12-04 و 2023-12-14 نرخ واقعی مردودی **۳٫۸۴۶۲٪** بود، در حالی که مدل مقدار ثابت **۵٫۲۱۲۸٪** را پیش‌بینی کرد. در نتیجه مدل برای هر یک از این سفارش‌ها حدود **۱٫۳۶۶۶ واحد درصد بیش‌برآورد** داشت.
+There are 25 observations tied at the maximum absolute error. `top10_errors.csv` intentionally contains ten rows chosen from this tied group; it is not a list of ten uniquely worst orders. Residuals are defined as actual minus predicted. Because the baseline is constant, its error analysis describes overall under/overprediction but cannot identify useful order-specific risk factors or causes.
 
-در جهت مقابل، در سفارش‌های دیگری از جمله ردیف‌های ۴۹۳، ۴۹۹ و ۵۱۶، نرخ واقعی حدود **۶٫۵۴۲۱٪** بود؛ اما مدل همان مقدار **۵٫۲۱۲۸٪** را پیش‌بینی کرد. بنابراین در این موارد حدود **۱٫۳۲۹۳ واحد درصد کم‌برآورد** رخ داد.
+## Historical experiments (not the final evaluation)
 
-در فایل خطاها، ۲۵ سفارش دارای بیشترین خطای مطلق یکسان هستند؛ بنابراین فایل `top10_errors.csv` ده مورد از یک گروه هم‌خطا را نمایش می‌دهد، نه لزوماً ده خطای منحصربه‌فرد با شدت متفاوت.
+Earlier notebook/report iterations evaluated separate Injection and Blow CatBoost models and broader feature sets. The earlier report recorded a validation MAE around 0.5798 pp and overall test MAE around 0.6164 pp (Injection 0.7183 pp; Blow 0.3361 pp), versus that iteration's baseline test MAE around 0.7063 pp. Those experiments used a different modeling setup and are retained as project history only. They are not comparable to, nor a replacement for, the final fixed-feature global comparison above. Broader inputs included variables such as polypropylene consumption and weight whose availability or relationship to outcomes needed further review.
 
-این تحلیل نشان می‌دهد Baseline در نرخ‌های نزدیک به میانگین قابل قبول‌تر عمل می‌کند، اما در سفارش‌هایی که نرخ مردودی آن‌ها به‌طور محسوسی کمتر یا بیشتر از میانگین است، به سمت مقدار مرکزی کشیده می‌شود. البته از این خطاها به‌تنهایی نمی‌توان نتیجه گرفت که علت مردودی یک سفارش، دستگاه، شیفت یا پارامتر مشخصی بوده است؛ برای چنین نتیجه‌ای به تحلیل فرایندی و داده‌های تکمیلی نیاز داریم.
+## Reproducibility and artifacts
 
-## ۱۰. جمع‌بندی مسیر طی‌شده
+Run `python main.py train` from the repository root. The command reads the source workbook, validates and cleans it, creates temporal splits, performs Validation-only selection, refits on Train + Validation, and writes:
 
-مسیر پروژه از یک مدل ساده شروع شد، به آزمایش CatBoost برای دو نوع فرایند Injection و Blow رسید، سپس با بررسی دقیق‌تر ویژگی‌ها و احتمال نشت اطلاعات وارد مرحلهٔ بازبینی شد و در نهایت به یک مقایسهٔ کنترل‌شده‌تر میان Baseline و CatBoost سراسری ختم شد.
+- `outputs/models/selected_baseline.joblib` (or selected CatBoost model if the validation rule selects it)
+- `outputs/models/catboost_candidate.cbm`
+- `outputs/model_metadata.json` with the selected model, input definition, split ranges, recalculated metrics, actual package versions, timestamp, and random seed
+- `outputs/predictions/model_comparison.csv`
+- `outputs/predictions/test_predictions.csv`
+- `outputs/predictions/top10_errors.csv`
 
-مهم‌ترین دستاورد پروژه صرفاً رسیدن به یک مدل با کمترین MAE نبود. در طول کار مشخص شد که نتیجهٔ خوب یک آزمایش اولیه لزوماً به معنی مدل قابل استفاده در محیط واقعی نیست. زمان در دسترس بودن ویژگی‌ها، شیوهٔ تقسیم داده، یکسان بودن ورودی مدل‌ها و جدا نگه داشتن دادهٔ آزمون از فرایند انتخاب، همگی بر اعتبار نتیجه اثر می‌گذارند.
+Use `python main.py predict --input orders.csv --output predictions.csv` with the ten feature columns only. The model produces a point estimate, not a calibrated probability or risk score. Tests use small synthetic data and do not depend on the workbook.
 
-نتیجهٔ نهایی این است که در نسخهٔ فعلی، مدل میانگین با MAE آزمون حدود **۰٫۷۰۳۸ واحد درصد** به‌عنوان مدل منتخب نگه داشته شده است؛ زیرا CatBoost بهبود عملی و معناداری نسبت به آن نشان نداده است. در عین حال باید محدودیت مهم این انتخاب را صریح بیان کرد: Baseline فقط میانگین را پیش‌بینی می‌کند و برای رتبه‌بندی یا شناسایی سفارش‌های پرریسک مناسب نیست. بنابراین این پروژه در وضعیت فعلی یک ارزیابی منصفانه از قابلیت پیش‌بینی داده‌های موجود ارائه می‌دهد، اما هنوز یک سامانهٔ عملیاتی تشخیص سفارش‌های پرریسک محسوب نمی‌شود.
+## Repository and publication notes
 
-## ۱۱. اقلام تحویلی پروژه
+The source workbook is tracked in Git. The checked-in project materials do not specify whether the dataset may be redistributed. This is unresolved; confirm permission before public redistribution. No destructive Git operation or history rewrite was performed.
 
-- `notebook.ipynb`: مراحل بررسی داده، ساخت هدف، تقسیم زمانی، آموزش مدل‌ها، ارزیابی و تحلیل خطا؛
-- `outputs/test_predictions.csv`: پیش‌بینی مدل‌ها برای سفارش‌های بخش آزمون؛
-- `outputs/model_comparison.csv`: مقایسهٔ MAE مدل‌ها؛
-- `outputs/top10_errors.csv`: نمونه‌هایی از سفارش‌های دارای بیشترین خطا؛
-- `outputs/selected_baseline.joblib`: فایل مدل منتخب؛
-- `outputs/catboost_candidate.cbm`: مدل CatBoost نگه‌داری‌شده برای مقایسه؛
-- `README.md`: وابستگی‌ها و راهنمای اجرای نوت‌بوک.
+## Limitations and next steps
 
-**نتیجهٔ نهایی:** مدل منتخب نسخهٔ فعلی پروژه، Mean Baseline است؛ نه به این دلیل که پیچیده‌ترین مدل را شکست داده، بلکه چون آزمایش منصفانه نشان داد پیچیدگی بیشتر در شرایط فعلی ارزش پیش‌بینی قابل اندازه‌گیری اضافه نکرده است. مهم‌ترین مسیر بهبود، در گام بعدی افزایش کیفیت و اعتبار اطلاعات ورودی و تأیید زمان دسترسی به آن‌هاست.
+1. Confirm process-parameter recording times and intended prediction point.
+2. Confirm dataset redistribution permission.
+3. Investigate whether additional valid pre-decision signals or more history can support meaningful order-level prediction, keeping a future test period untouched.
+4. Reassess performance on later production periods before operational use.
+
+The current work is a reproducible retrospective evaluation, not a production-ready quality-control system.

@@ -1,0 +1,3 @@
+"""Plastic rejection-rate prediction project."""
+
+__version__ = "1.0.0"

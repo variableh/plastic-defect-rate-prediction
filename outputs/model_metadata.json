@@ -1,0 +1,76 @@
+{
+  "selected_model": "Baseline",
+  "selected_model_path": "models/selected_baseline.joblib",
+  "features": [
+    "injection_pressure_bar",
+    "holding_pressure_bar",
+    "melt_temperature",
+    "mold_temperature_celsius",
+    "injection_speed_mm_s",
+    "blowing_pressure_psi",
+    "blowing_air_flow_l_min",
+    "machine",
+    "shift",
+    "product_name"
+  ],
+  "categorical_features": [
+    "machine",
+    "shift",
+    "product_name"
+  ],
+  "target_definition": "(Producto_rechazados / Produccion_total) * 100",
+  "split_date_ranges": {
+    "test": {
+      "start": "2023-11-27",
+      "end": "2023-12-30",
+      "rows": 1056
+    },
+    "train": {
+      "start": "2023-06-13",
+      "end": "2023-10-29",
+      "rows": 4300
+    },
+    "validation": {
+      "start": "2023-10-30",
+      "end": "2023-11-26",
+      "rows": 1001
+    }
+  },
+  "evaluation_metrics": {
+    "models": [
+      {
+        "model": "Baseline",
+        "validation_mae_percentage_points": 0.6858910162170396,
+        "test_mae_percentage_points": 0.7037668890823969,
+        "selected_model": "Baseline"
+      },
+      {
+        "model": "Global CatBoost",
+        "validation_mae_percentage_points": 0.6858568674130536,
+        "test_mae_percentage_points": 0.7039670918105139,
+        "selected_model": "Baseline"
+      }
+    ],
+    "selected_model_test_error_analysis": {
+      "test_mae_percentage_points": 0.7037668890823969,
+      "median_absolute_error_percentage_points": 0.7184160728678508,
+      "p90_absolute_error_percentage_points": 1.2579958354527552,
+      "maximum_absolute_error_percentage_points": 1.366644249185915,
+      "count_at_maximum_absolute_error": 25
+    },
+    "catboost_validation_best_iteration": 0,
+    "catboost_refit_tree_count": 1,
+    "selection_rule": "Select CatBoost only if Validation MAE improves by at least 0.01 percentage points."
+  },
+  "training_timestamp_utc": "2026-12-11T17:29:34.714507+00:00",
+  "package_versions": {
+    "numpy": "2.4.6",
+    "pandas": "2.2.3",
+    "scikit-learn": "1.6.1",
+    "catboost": "1.2.10",
+    "openpyxl": "3.1.5",
+    "joblib": "1.5.3"
+  },
+  "random_seed": 42,
+  "project_version": "1.0.0"
+}
