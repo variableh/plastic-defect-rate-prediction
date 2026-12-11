@@ -86,6 +86,8 @@ Run `python main.py train` from the repository root. The command reads the sourc
 
 Use `python main.py predict --input orders.csv --output predictions.csv` with the ten feature columns only. The model produces a point estimate, not a calibrated probability or risk score. Tests use small synthetic data and do not depend on the workbook.
 
+`requirements.txt` pins the direct dependencies to versions observed in the verified training environment; each training run records installed package versions in its metadata.
+
 ## Repository and publication notes
 
 The source workbook is tracked in Git. The checked-in project materials do not specify whether the dataset may be redistributed. This is unresolved; confirm permission before public redistribution. No destructive Git operation or history rewrite was performed.

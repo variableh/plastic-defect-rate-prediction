@@ -24,7 +24,7 @@ CatBoost's validation improvement is below the pre-set 0.01 percentage-point pra
 
 ## Setup and use
 
-Python 3.10 or newer is recommended.
+Python 3.11 or newer is required by the pinned NumPy version. The training run that produced the current artifacts used Python 3.13.5.
 
 ```bash
 python -m venv .venv
@@ -34,6 +34,8 @@ python -m pip install -r requirements.txt
 python main.py train
 pytest
 ```
+
+The direct dependency pins are the versions observed in the verified training environment. The training metadata records the installed package versions at runtime.
 
 Training reads `data/raw/modelo.xlsx` (sheet `nicky`), performs the temporal experiment, and writes model artifacts and evaluation CSVs under `outputs/`. To predict new orders, provide a CSV with exactly the ten model features; no outcome columns are needed:
 

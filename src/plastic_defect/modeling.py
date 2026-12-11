@@ -3,6 +3,7 @@
 from datetime import datetime, timezone
 import json
 from importlib.metadata import PackageNotFoundError, version
+import platform
 
 import joblib
 import numpy as np
@@ -31,7 +32,10 @@ def _catboost(**overrides) -> CatBoostRegressor:
 
 def _package_versions() -> dict[str, str | None]:
     result = {}
-    for package in ("numpy", "pandas", "scikit-learn", "catboost", "openpyxl", "joblib"):
+    for package in (
+        "numpy", "pandas", "scikit-learn", "catboost", "openpyxl", "joblib",
+        "pytest", "jupyter", "matplotlib",
+    ):
         try:
             result[package] = version(package)
         except PackageNotFoundError:
@@ -154,6 +158,7 @@ def train_evaluate(frame: pd.DataFrame, output_dir=OUTPUT_DIR) -> dict:
             "selection_rule": f"Select CatBoost only if Validation MAE improves by at least {PRACTICAL_IMPROVEMENT_THRESHOLD_PP} percentage points.",
         },
         "training_timestamp_utc": datetime.now(timezone.utc).isoformat(),
+        "python_version": platform.python_version(),
         "package_versions": _package_versions(),
         "random_seed": RANDOM_SEED,
         "project_version": project_version,

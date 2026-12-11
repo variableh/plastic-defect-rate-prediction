@@ -69,8 +69,12 @@
     "scikit-learn": "1.6.1",
     "catboost": "1.2.10",
     "openpyxl": "3.1.5",
-    "joblib": "1.5.3"
+    "joblib": "1.5.3",
+    "pytest": "8.3.4",
+    "jupyter": "1.1.1",
+    "matplotlib": "3.10.0"
   },
   "random_seed": 42,
-  "project_version": "1.0.0"
+  "project_version": "1.0.0",
+  "python_version": "3.13.5"
 }
